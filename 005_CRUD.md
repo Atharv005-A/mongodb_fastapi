@@ -690,24 +690,15 @@ Status Code: `200 OK`
 
 **Important:** PUT requires all the fields defined in the Student model, even if only one field needs to change.
 
-## 13.3 PATCH – Updating Specific Fields
+### 13.3 PATCH – Update Specific Student Details
 
-Suppose a student only wants to change their course.
+The `PATCH` method is used when we want to update only specific fields of an existing record instead of updating all fields.
 
-We don't want to send their name and email again.
+For example, if we want to update only a student's course, we should not have to send their name and email again.
 
-This is where PATCH is useful.
+**Step 1: Create a separate Pydantic model**
 
-### API Details
-
-| Property | Value |
-|---|---|
-| Method | PATCH |
-| Endpoint | `/students/{student_id}` |
-| Purpose | Update selected fields |
-| Success Status | 200 OK |
-
-First, create another Pydantic model:
+We create a `StudentUpdate` model where all fields are optional.
 
 ```python
 class StudentUpdate(BaseModel):
@@ -716,131 +707,84 @@ class StudentUpdate(BaseModel):
     course: str | None = None
 ```
 
-Here, all fields are optional.
+**Why are the fields optional?**
 
-This allows us to send only the fields we want to update.
+When using PATCH, the user may send only one or two fields for updating. Therefore, we make all fields optional.
 
-Now create the PATCH endpoint:
+**Step 2: Create the PATCH endpoint**
 
 ```python
 @app.patch("/students/{student_id}")
 def patch_student(student_id: int, student: StudentUpdate):
 
-    data = student.model_dump(exclude_unset=True)
-
-    if not data:
-        raise HTTPException(
-            status_code=400,
-            detail="No fields provided for update"
-        )
-
-    allowed_fields = {"name", "email", "course"}
-
-    if not set(data).issubset(allowed_fields):
-        raise HTTPException(
-            status_code=400,
-            detail="Invalid fields"
-        )
-
     connection = get_db_connection()
     cursor = connection.cursor()
 
-    set_clause = ", ".join(
-        [f"{field} = %s" for field in data]
+    # Check whether the student exists
+    cursor.execute(
+        "SELECT * FROM students WHERE id = %s",
+        (student_id,)
     )
 
-    query = f"UPDATE students SET {set_clause} WHERE id = %s"
+    existing_student = cursor.fetchone()
 
-    values = tuple(data.values()) + (student_id,)
+    if existing_student is None:
+        cursor.close()
+        connection.close()
 
-    cursor.execute(query, values)
+        raise HTTPException(
+            status_code=404,
+            detail="Student not found"
+        )
+
+    # Update name if provided
+    if student.name is not None:
+        cursor.execute(
+            "UPDATE students SET name = %s WHERE id = %s",
+            (student.name, student_id)
+        )
+
+    # Update email if provided
+    if student.email is not None:
+        cursor.execute(
+            "UPDATE students SET email = %s WHERE id = %s",
+            (student.email, student_id)
+        )
+
+    # Update course if provided
+    if student.course is not None:
+        cursor.execute(
+            "UPDATE students SET course = %s WHERE id = %s",
+            (student.course, student_id)
+        )
 
     connection.commit()
 
-    updated_rows = cursor.rowcount
-
     cursor.close()
     connection.close()
-
-    if updated_rows == 0:
-        raise HTTPException(
-            status_code=404,
-            detail="Student not found or no changes made"
-        )
 
     return {
         "message": "Student details updated successfully"
     }
 ```
 
-### Understanding the Code
+**Step 3: Understand the code**
 
-**1. Getting Only Provided Fields**
+1. `StudentUpdate` allows the user to send only the fields they want to update.
+2. We first check whether the student exists using a SELECT query.
+3. If the student does not exist, we return a `404 Not Found` error.
+4. We check each field individually using `if` conditions.
+5. If a field is provided, we execute an UPDATE query for that field.
+6. `connection.commit()` saves the changes in the database.
+7. Finally, we close the cursor and database connection.
 
-```python
-data = student.model_dump(exclude_unset=True)
-```
+**Step 4: Test using Postman**
 
-This extracts only the fields provided in the request body.
-
-For example, if the request is:
-
-```json
-{
-    "course": "MCA"
-}
-```
-
-The resulting dictionary will be:
-
-```python
-{
-    "course": "MCA"
-}
-```
-
-**2. Checking Empty Data**
-
-```python
-if not data:
-```
-
-If no fields are provided, we return a 400 error.
-
-**3. Creating Dynamic SQL**
-
-```python
-set_clause = ", ".join(
-    [f"{field} = %s" for field in data]
-)
-```
-
-This creates the SQL SET clause using only the fields provided by the client.
-
-For example:
-
-```sql
-SET course = %s
-```
-
-**4. Executing the Query**
-
-```python
-cursor.execute(query, values)
-```
-
-Executes the update query with the provided values.
-
-The field names are restricted to an allowed list, and the actual values are passed using SQL placeholders.
-
-**Note:** `model_dump()` is available in Pydantic v2, which is used by current FastAPI versions.
-
-### Testing PATCH API Using Postman
-
-- Method: PATCH
+- Method: `PATCH`
 - URL: `http://127.0.0.1:8000/students/1`
+- Body: Select **raw → JSON**.
 
-Body → raw → JSON:
+Example: Update only the course.
 
 ```json
 {
@@ -848,7 +792,7 @@ Body → raw → JSON:
 }
 ```
 
-Expected Response:
+Expected response:
 
 ```json
 {
@@ -856,10 +800,38 @@ Expected Response:
 }
 ```
 
-Status Code: `200 OK`
+Other examples:
 
-Only the course will be updated. The name and email will remain unchanged.
+Update only the name:
 
+```json
+{
+    "name": "Amit"
+}
+```
+
+Update only the email:
+
+```json
+{
+    "email": "amit@gmail.com"
+}
+```
+
+Update multiple fields:
+
+```json
+{
+    "name": "Amit Sharma",
+    "course": "MCA"
+}
+```
+
+**Remember:**
+
+- `PUT` updates the complete record.
+- `PATCH` updates only the fields provided in the request.
+- If a field is not provided, its existing database value remains unchanged.
 # 14. DELETE Operation – DELETE Method
 
 ## 14.1 What is DELETE?
